@@ -10,8 +10,17 @@ on:
       - feature/build-fixes
   workflow_dispatch:
     inputs:
+      target_environment:
+        description: "Environment to deploy"
+        required: true
+        type: choice
+        options:
+          - uat
+          - sit
+          - preprod
+          - prod
       image_tag:
-        description: "Full Git commit SHA of a successful preprod build to promote to production"
+        description: "Full Git commit SHA of an image set already published to Docker Hub"
         required: true
         type: string
 
@@ -223,24 +232,29 @@ jobs:
           image_tag: ${{ github.sha }}
           compose_path: /opt/support-portal/docker-compose.yml
 
-  deploy-prod:
+  deploy-manual:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/add-map-search-and-db-init'
     runs-on: ubuntu-latest
-    environment: prod
+    environment: ${{ inputs.target_environment }}
     steps:
-      - name: Validate production image tag
+      - name: Validate deployment inputs
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
         run: |
           if [[ ! "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Enter the full 40-character commit SHA from a successful preprod deployment."
+            echo "::error::Enter the full 40-character commit SHA of an image set already published to Docker Hub."
+            exit 1
+          fi
+          if [[ ! "$TARGET_ENVIRONMENT" =~ ^(uat|sit|preprod|prod)$ ]]; then
+            echo "::error::Choose uat, sit, preprod, or prod."
             exit 1
           fi
 
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy production
+      - name: Deploy selected environment
         uses: ./.github/actions/deploy-compose
         with:
           host: ${{ secrets.DEPLOY_HOST }}

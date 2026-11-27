@@ -410,7 +410,7 @@ The GitHub Actions workflow is `.github/workflows/ci-cd.yml`. The current integr
 
 - Pull requests to that branch test and build all six Java services, archive each JAR for 30 days, and build the frontend.
 - Merging to that branch publishes Docker images tagged with the full commit SHA, then deploys the same tag to UAT, SIT, and preprod in order.
-- Production is a separate manual workflow dispatch. Enter the full commit SHA from a successful preprod run. Configure required reviewers on the GitHub `prod` environment to enforce approval.
+- Manual workflow dispatch can deploy an existing, published image SHA to UAT, SIT, preprod, or prod. Configure required reviewers on the GitHub `prod` environment to require approval before production deploys.
 - Maven `verify` runs any available backend tests. The workflow reports that frontend tests are skipped when no frontend test files exist.
 
 Add these repository secrets in **Settings > Secrets and variables > Actions**:
@@ -418,7 +418,7 @@ Add these repository secrets in **Settings > Secrets and variables > Actions**:
 - `DOCKERHUB_USERNAME`
 - `DOCKERHUB_TOKEN` — a Docker Hub token with permission to push the application images
 
-Create GitHub Environments named `uat`, `sit`, `preprod`, and `prod`. In each environment, add:
+Create GitHub Environments named `uat`, `sit`, `preprod`, and `prod`. Add the deployment secrets below to each environment. Set required reviewers on `prod`:
 
 - `DEPLOY_HOST`
 - `DEPLOY_USER`
@@ -427,7 +427,7 @@ Create GitHub Environments named `uat`, `sit`, `preprod`, and `prod`. In each en
 - `DOCKERHUB_PULL_TOKEN` — a read-only Docker Hub token
 - `DEPLOY_SSH_PORT` only when the host does not use port 22
 
-Each host must have `/opt/support-portal/docker-compose.yml` and its runtime `.env` file. The Compose file must use the pushed SHA tag for all seven images, for example `image: ${DOCKERHUB_USERNAME}/auth-service:${IMAGE_TAG}`. Keep database and application credentials in the host's `.env`, not in the repository. Set required reviewers on the `prod` environment.
+Each host must have `/opt/support-portal/docker-compose.yml` and its runtime `.env` file. The Compose file must use the supplied SHA tag for all seven images, for example `image: ${DOCKERHUB_USERNAME}/auth-service:${IMAGE_TAG}`. For manual promotion, choose a full commit SHA whose images were successfully published to Docker Hub by a push to `add-map-search-and-db-init`. Keep database and application credentials in the host's `.env`, not in the repository.
 
 Set `JWT_SECRET` to a secret of at least 32 UTF-8 bytes in each deployed environment. The value in `.env.dev` is only a local development placeholder; never reuse it in UAT, SIT, preprod, or production. Rotating the JWT secret invalidates existing login tokens, so users must sign in again.
 
