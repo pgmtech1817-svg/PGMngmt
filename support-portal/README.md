@@ -429,6 +429,8 @@ Create GitHub Environments named `uat`, `sit`, `preprod`, and `prod`. In each en
 
 Each host must have `/opt/support-portal/docker-compose.yml` and its runtime `.env` file. The Compose file must use the pushed SHA tag for all seven images, for example `image: ${DOCKERHUB_USERNAME}/auth-service:${IMAGE_TAG}`. Keep database and application credentials in the host's `.env`, not in the repository. Set required reviewers on the `prod` environment.
 
+Set `JWT_SECRET` to a secret of at least 32 UTF-8 bytes in each deployed environment. The value in `.env.dev` is only a local development placeholder; never reuse it in UAT, SIT, preprod, or production. Rotating the JWT secret invalidates existing login tokens, so users must sign in again.
+
 Build and test local development JARs from PowerShell:
 
 ```powershell

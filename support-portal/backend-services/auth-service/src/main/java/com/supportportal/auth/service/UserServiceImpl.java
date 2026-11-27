@@ -12,6 +12,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
+import java.nio.charset.StandardCharsets;
 
 @Service
 public class UserServiceImpl implements UserService {
@@ -24,7 +25,10 @@ public class UserServiceImpl implements UserService {
     public UserServiceImpl(UserRepository userRepository, KafkaEventPublisher eventPublisher, @Value("${app.jwtSecret}") String secret, @Value("${app.jwtExpirationMs}") long jwtExpirationMs) {
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
-        this.jwtKey = secret.getBytes();
+        this.jwtKey = secret.getBytes(StandardCharsets.UTF_8);
+        if (this.jwtKey.length < 32) {
+            throw new IllegalArgumentException("app.jwtSecret must be at least 32 UTF-8 bytes for HMAC-SHA JWT signing");
+        }
         this.jwtExpirationMs = jwtExpirationMs;
     }
 
