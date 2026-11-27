@@ -1,4 +1,4 @@
-INSERT INTO pgs (name, address, latitude, longitude, google_map_link) VALUES
-('Central PG', 'Near Central Park, City', 19.075983, 72.877655, 'https://maps.google.com/?q=19.075983,72.877655'),
-('Riverside PG', 'Riverside Road, City', 19.080000, 72.880000, 'https://maps.google.com/?q=19.08,72.88'),
-('Hillview PG', 'Hill Road, City', 19.070000, 72.870000, 'https://maps.google.com/?q=19.07,72.87');
+INSERT IGNORE INTO pgs (name, address, description, latitude, longitude, google_map_link, rating, review_count, total_beds, available_beds, single_bed_rate, double_sharing_rate, shared_rate, facilities, image_urls, approved) VALUES
+('Central PG', 'Near Central Park, City', 'A bright, connected home close to transit and everyday essentials.', 19.075983, 72.877655, 'https://maps.google.com/?q=19.075983,72.877655', 4.6, 28, 48, 7, 18000, 12500, 8500, 'Wi-Fi,Housekeeping,Laundry,Power backup', '', true),
+('Riverside PG', 'Riverside Road, City', 'Peaceful rooms with shared common areas and a relaxed community.', 19.080000, 72.880000, 'https://maps.google.com/?q=19.08,72.88', 4.4, 19, 32, 4, 16500, 11200, 7800, 'Wi-Fi,Meals,Parking,Security', '', true),
+('Hillview PG', 'Hill Road, City', 'Comfortable furnished rooms for students and working professionals.', 19.070000, 72.870000, 'https://maps.google.com/?q=19.07,72.87', 4.8, 41, 60, 11, 19500, 13500, 9000, 'Wi-Fi,AC,Gym,Housekeeping', '', true);

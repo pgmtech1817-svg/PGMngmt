@@ -7,7 +7,7 @@ function Info($m){ Write-Host "[INFO] $m" -ForegroundColor Cyan }
 function Warn($m){ Write-Host "[WARN] $m" -ForegroundColor Yellow }
 function Err($m){ Write-Host "[ERROR] $m" -ForegroundColor Red }
 
-$repoRoot = Resolve-Path ".." | Select-Object -ExpandProperty Path
+$repoRoot = Split-Path -Parent $PSScriptRoot
 $envFileSource = Join-Path $repoRoot ".env.$Env"
 $envFileTarget = Join-Path $repoRoot ".env"
 

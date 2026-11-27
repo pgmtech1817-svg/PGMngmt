@@ -14,34 +14,37 @@ export default function Tickets(){
 
   return (
     <div>
-      <h2>Tickets</h2>
+      <div className="page-intro">
+        <div><p className="eyebrow">Support desk</p><h1>Tickets</h1><p className="subtle">Capture issues clearly and keep follow-up visible for everyone.</p></div>
+        <span className="status">{list.length} requests</span>
+      </div>
       <div className="two-col">
         <div>
           <form onSubmit={create} className="card">
-            <h3>Create Ticket</h3>
-            <label>Title</label>
-            <input value={form.title} onChange={e=>setForm({...form, title:e.target.value})} required />
-            <label>Description</label>
-            <textarea value={form.description} onChange={e=>setForm({...form, description:e.target.value})} />
-            <label>Customer ID</label>
-            <input value={form.customer_id} onChange={e=>setForm({...form, customer_id:e.target.value})} />
-            <button className="btn" type="submit">Create</button>
-            {error && <div className="error">{error}</div>}
+            <p className="eyebrow">New request</p><h3>Create a ticket</h3><p className="subtle">Give your team enough context to resolve it quickly.</p>
+            <label htmlFor="ticket-title">Short summary</label>
+            <input id="ticket-title" value={form.title} onChange={e=>setForm({...form, title:e.target.value})} placeholder="e.g. Water heater needs attention" required />
+            <label htmlFor="ticket-description">What happened?</label>
+            <textarea id="ticket-description" value={form.description} onChange={e=>setForm({...form, description:e.target.value})} placeholder="Add useful details, location, or timing" />
+            <label htmlFor="ticket-customer">Customer ID</label>
+            <input id="ticket-customer" type="number" min="1" value={form.customer_id} onChange={e=>setForm({...form, customer_id:e.target.value})} placeholder="Optional" />
+            <button className="btn" type="submit">Create ticket</button>
+            {error && <div className="error" role="alert">{error}</div>}
           </form>
         </div>
 
         <div>
           <div className="card">
-            <h3>Ticket List</h3>
-            {loading ? <div>Loading...</div> : (
-              <table className="table">
+            <div className="section-heading"><div><p className="eyebrow">Queue</p><h3>Ticket list</h3></div></div>
+            {loading ? <div className="empty-state">Loading tickets...</div> : list.length === 0 ? <div className="empty-state">No support requests are waiting.</div> : (
+              <div className="table-wrap"><table className="table">
                 <thead><tr><th>Title</th><th>Customer</th><th>Status</th><th>Priority</th></tr></thead>
                 <tbody>
                   {list.map(t => (
-                    <tr key={t.id}><td>{t.title}</td><td>{t.customer_name || t.customer?.name}</td><td>{t.status}</td><td>{t.priority}</td></tr>
+                    <tr key={t.id}><td><strong>{t.title}</strong></td><td>{t.customer_name || t.customer?.name || 'Unassigned'}</td><td><span className="status">{t.status}</span></td><td>{t.priority || 'Normal'}</td></tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             )}
           </div>
         </div>

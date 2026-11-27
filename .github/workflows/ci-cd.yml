@@ -1,108 +1,254 @@
 name: CI/CD Build and Deploy
 
 on:
+  pull_request:
+    branches:
+      - add-map-search-and-db-init
   push:
     branches:
-      - main
+      - add-map-search-and-db-init
+      - feature/build-fixes
   workflow_dispatch:
     inputs:
-      environment:
-        description: 'Select deployment environment'
+      image_tag:
+        description: "Full Git commit SHA of a successful preprod build to promote to production"
         required: true
-        type: choice
-        options:
-          - dev
-          - uat
-          - sit
-          - nft
-          - preprod
-          - prod
+        type: string
 
-env:
-  DOCKER_REGISTRY: docker.io
+permissions:
+  contents: read
+
+concurrency:
+  group: support-portal-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
+  build-java:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     strategy:
+      fail-fast: false
       matrix:
-        service: [auth-service, pg-service, frontend]
+        service:
+          - auth-service
+          - pg-service
+          - occupant-service
+          - payment-service
+          - notification-service
+          - scheduler-service
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Set image tag
-        run: |
-          BRANCH_NAME=${GITHUB_REF#refs/heads/}
-          TAG_NAME=$(echo "$BRANCH_NAME" | tr '/' '-')
-          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_ENV
 
       - name: Set up JDK 17
-        if: matrix.service != 'frontend'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
+          java-version: "17"
+          distribution: temurin
+          cache: maven
+          cache-dependency-path: support-portal/backend-services/${{ matrix.service }}/pom.xml
 
-      - name: Set up Node
-        if: matrix.service == 'frontend'
-        uses: actions/setup-node@v4
+      - name: Test and package JAR
+        working-directory: support-portal/backend-services/${{ matrix.service }}
+        run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
         with:
-          node-version: '18'
+          name: jar-${{ matrix.service }}
+          path: support-portal/backend-services/${{ matrix.service }}/target/*.jar
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Build Maven package (Java services)
-        if: matrix.service != 'frontend'
-        working-directory: ./support-portal/backend-services/${{ matrix.service }}
-        run: mvn -B package --file pom.xml -DskipTests
+      - name: Check Docker Hub credentials
+        if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+            echo "::error::Set the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN repository secrets before merging."
+            exit 1
+          fi
 
       - name: Log in to Docker Hub
-        if: ${{ env.DOCKERHUB_USERNAME && env.DOCKERHUB_TOKEN }}
-        uses: docker/login-action@v2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+        uses: docker/login-action@v3
         with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image
-        if: ${{ env.DOCKERHUB_USERNAME && env.DOCKERHUB_TOKEN }}
-        uses: docker/build-push-action@v5
+      - name: Build and push service image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+        uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.service == 'frontend' && './support-portal/frontend' || format('./support-portal/backend-services/{0}', matrix.service) }}
-          file: ${{ matrix.service == 'frontend' && './support-portal/frontend/Dockerfile' || format('./support-portal/backend-services/{0}/Dockerfile', matrix.service) }}
+          context: ./support-portal/backend-services/${{ matrix.service }}
+          file: ./support-portal/backend-services/${{ matrix.service }}/Dockerfile
           push: true
-          tags: |
-            ${{ env.DOCKERHUB_USERNAME }}/${{ matrix.service }}:${{ env.TAG_NAME }}
-            ${{ env.DOCKERHUB_USERNAME }}/${{ matrix.service }}:${{ github.sha }}
+          build-args: |
+            JAR_FILE=target/*.jar
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.service }}:${{ github.sha }}
 
-      - name: Show computed tags (debug)
-        if: ${{ env.DOCKERHUB_USERNAME && env.DOCKERHUB_TOKEN }}
-        run: |
-          echo "Computed tags:"
-          echo "${{ env.DOCKERHUB_USERNAME }}/${{ matrix.service }}:${{ env.TAG_NAME }}"
-          echo "${{ env.DOCKERHUB_USERNAME }}/${{ matrix.service }}:${{ github.sha }}"
-
-      - name: Skipping Docker push (no secrets)
-        if: ${{ !env.DOCKERHUB_USERNAME || !env.DOCKERHUB_TOKEN }}
-        run: echo "DOCKERHUB_USERNAME / DOCKERHUB_TOKEN not set — skipping Docker login and image push. Builds completed."
-  deploy:
-    needs: build
+  build-frontend:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy to selected environment
-        env:
-          TARGET_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
-        run: |
-          echo "Workflow triggered by: ${{ github.event_name }}"
-          echo "Build tag: ${{ github.sha }}"
-          echo "Deployment target: $TARGET_ENVIRONMENT"
-          echo "This workflow can be used for dev, uat, sit, nft, preprod, or prod."
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+          cache: npm
+          cache-dependency-path: support-portal/frontend/package-lock.json
 
-      - name: Environment note
+      - name: Install dependencies
+        working-directory: support-portal/frontend
+        run: npm ci
+
+      - name: Run frontend tests when present
+        working-directory: support-portal/frontend
         run: |
-          echo "If you want approval gates, configure GitHub Environments in Settings > Environments and add required reviewers to prod and preprod."
+          if find src -type f \( -name '*.test.js' -o -name '*.test.jsx' -o -name '*.spec.js' -o -name '*.spec.jsx' \) -print -quit | grep -q .; then
+            CI=true npm test -- --watchAll=false
+          else
+            echo "::notice::No frontend test files found; skipping the frontend test suite."
+          fi
+
+      - name: Build frontend
+        working-directory: support-portal/frontend
+        run: npm run build
+
+      - name: Upload frontend build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: support-portal/frontend/build/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Check Docker Hub credentials
+        if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+            echo "::error::Set the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN repository secrets before merging."
+            exit 1
+          fi
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push frontend image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./support-portal/frontend
+          file: ./support-portal/frontend/Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/frontend:${{ github.sha }}
+
+  deploy-uat:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+    needs:
+      - build-java
+      - build-frontend
+    runs-on: ubuntu-latest
+    environment: uat
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy UAT
+        uses: ./.github/actions/deploy-compose
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          ssh_port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known_hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_pull_token: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
+          image_tag: ${{ github.sha }}
+          compose_path: /opt/support-portal/docker-compose.yml
+
+  deploy-sit:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+    needs: deploy-uat
+    runs-on: ubuntu-latest
+    environment: sit
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy SIT
+        uses: ./.github/actions/deploy-compose
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          ssh_port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known_hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_pull_token: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
+          image_tag: ${{ github.sha }}
+          compose_path: /opt/support-portal/docker-compose.yml
+
+  deploy-preprod:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/add-map-search-and-db-init'
+    needs: deploy-sit
+    runs-on: ubuntu-latest
+    environment: preprod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy preprod
+        uses: ./.github/actions/deploy-compose
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          ssh_port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known_hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_pull_token: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
+          image_tag: ${{ github.sha }}
+          compose_path: /opt/support-portal/docker-compose.yml
+
+  deploy-prod:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/add-map-search-and-db-init'
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - name: Validate production image tag
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          if [[ ! "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Enter the full 40-character commit SHA from a successful preprod deployment."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy production
+        uses: ./.github/actions/deploy-compose
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          ssh_port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          ssh_key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known_hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          dockerhub_username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub_pull_token: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
+          image_tag: ${{ inputs.image_tag }}
+          compose_path: /opt/support-portal/docker-compose.yml

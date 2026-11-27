@@ -1,0 +1,97 @@
+name: Deploy Docker Compose stack over SSH
+description: Pull a tagged image set and restart a remote Docker Compose project
+inputs:
+  host:
+    description: Remote Docker host
+    required: true
+  user:
+    description: SSH user
+    required: true
+  ssh_port:
+    description: SSH port
+    required: false
+    default: "22"
+  ssh_key:
+    description: SSH private key
+    required: true
+  known_hosts:
+    description: Verified known_hosts entries for the remote host
+    required: true
+  dockerhub_username:
+    description: Docker Hub username
+    required: true
+  dockerhub_pull_token:
+    description: Read-only Docker Hub token
+    required: true
+  image_tag:
+    description: Immutable image tag to deploy
+    required: true
+  compose_path:
+    description: Absolute path to the remote Compose file
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Pull and deploy image tag
+      shell: bash
+      env:
+        DEPLOY_HOST: ${{ inputs.host }}
+        DEPLOY_USER: ${{ inputs.user }}
+        DEPLOY_SSH_PORT: ${{ inputs.ssh_port }}
+        DEPLOY_SSH_KEY: ${{ inputs.ssh_key }}
+        DEPLOY_KNOWN_HOSTS: ${{ inputs.known_hosts }}
+        DOCKERHUB_USERNAME: ${{ inputs.dockerhub_username }}
+        DOCKERHUB_PULL_TOKEN: ${{ inputs.dockerhub_pull_token }}
+        IMAGE_TAG: ${{ inputs.image_tag }}
+        COMPOSE_PATH: ${{ inputs.compose_path }}
+      run: |
+        set -euo pipefail
+
+        for variable in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DOCKERHUB_USERNAME DOCKERHUB_PULL_TOKEN IMAGE_TAG COMPOSE_PATH; do
+          if [[ -z "${!variable}" ]]; then
+            echo "::error::Required deployment input $variable is empty."
+            exit 1
+          fi
+        done
+
+        if [[ ! "$DEPLOY_SSH_PORT" =~ ^[0-9]+$ || "$COMPOSE_PATH" != /* ]]; then
+          echo "::error::SSH port must be numeric and Compose path must be absolute."
+          exit 1
+        fi
+
+        if [[ ! "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::IMAGE_TAG must be a full 40-character commit SHA."
+          exit 1
+        fi
+
+        ssh_dir="$RUNNER_TEMP/deploy-ssh"
+        install -m 700 -d "$ssh_dir"
+        printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id_ed25519"
+        printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+        chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+
+        ssh_options=(
+          -i "$ssh_dir/id_ed25519"
+          -o BatchMode=yes
+          -o StrictHostKeyChecking=yes
+          -o UserKnownHostsFile="$ssh_dir/known_hosts"
+          -p "$DEPLOY_SSH_PORT"
+        )
+        target="$DEPLOY_USER@$DEPLOY_HOST"
+
+        printf -v quoted_username '%q' "$DOCKERHUB_USERNAME"
+        printf '%s' "$DOCKERHUB_PULL_TOKEN" |
+          ssh "${ssh_options[@]}" "$target" \
+            "docker login --username $quoted_username --password-stdin"
+
+        compose_dir="${COMPOSE_PATH%/*}"
+        compose_file="${COMPOSE_PATH##*/}"
+        printf -v quoted_dir '%q' "$compose_dir"
+        printf -v quoted_file '%q' "$compose_file"
+        printf -v quoted_tag '%q' "$IMAGE_TAG"
+
+        remote_command="cd $quoted_dir && IMAGE_TAG=$quoted_tag DOCKERHUB_USERNAME=$quoted_username docker compose -f $quoted_file config --quiet && IMAGE_TAG=$quoted_tag DOCKERHUB_USERNAME=$quoted_username docker compose -f $quoted_file pull && IMAGE_TAG=$quoted_tag DOCKERHUB_USERNAME=$quoted_username docker compose -f $quoted_file up -d --remove-orphans"
+        deploy_status=0
+        ssh "${ssh_options[@]}" "$target" "$remote_command" || deploy_status=$?
+        ssh "${ssh_options[@]}" "$target" "docker logout" >/dev/null 2>&1 || true
+        exit "$deploy_status"
